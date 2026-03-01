@@ -16,6 +16,7 @@ export const useBinauralBeat = () => {
   const leftGainRef = useRef(null)
   const rightGainRef = useRef(null)
   const masterGainRef = useRef(null)
+  const compressorRef = useRef(null)
   const mergerRef = useRef(null)
   const lfoRef = useRef(null)
   const lfoGainRef = useRef(null)
@@ -23,8 +24,18 @@ export const useBinauralBeat = () => {
   const initAudioContext = useCallback(() => {
     if (!audioContextRef.current) {
       audioContextRef.current = new (window.AudioContext || window.webkitAudioContext)()
+      
+      // Create master compressor to prevent clipping when LFO is added to max volume
+      compressorRef.current = audioContextRef.current.createDynamicsCompressor()
+      compressorRef.current.threshold.setValueAtTime(-3, audioContextRef.current.currentTime)
+      compressorRef.current.knee.setValueAtTime(10, audioContextRef.current.currentTime)
+      compressorRef.current.ratio.setValueAtTime(10, audioContextRef.current.currentTime)
+      compressorRef.current.attack.setValueAtTime(0.01, audioContextRef.current.currentTime)
+      compressorRef.current.release.setValueAtTime(0.25, audioContextRef.current.currentTime)
+      
       masterGainRef.current = audioContextRef.current.createGain()
-      masterGainRef.current.connect(audioContextRef.current.destination)
+      masterGainRef.current.connect(compressorRef.current)
+      compressorRef.current.connect(audioContextRef.current.destination)
       // Initial volume set via useEffect
     }
   }, [])
@@ -41,9 +52,11 @@ export const useBinauralBeat = () => {
       ctx.resume()
     }
 
-    // Ensure master gain is set to current volume
+    // Set master gain to 0 and fade in to avoid clicks
     if (masterGainRef.current) {
-      masterGainRef.current.gain.setValueAtTime(volume, ctx.currentTime)
+      masterGainRef.current.gain.cancelScheduledValues(ctx.currentTime)
+      masterGainRef.current.gain.setValueAtTime(0, ctx.currentTime)
+      masterGainRef.current.gain.setTargetAtTime(volume, ctx.currentTime, 0.05)
     }
 
     // Create merger for stereo output
@@ -94,10 +107,20 @@ export const useBinauralBeat = () => {
     leftOscillatorRef.current.start()
     rightOscillatorRef.current.start()
     setIsPlaying(true)
-  }, [baseFrequency, beatFrequency, volume, initAudioContext, isPulsedAmplitudeEnabled, pulseRate, pulseDepth])
+  }, [baseFrequency, beatFrequency, volume, initAudioContext, isPulsedAmplitudeEnabled, pulseRate, pulseDepth, balance])
 
   const stopOscillators = useCallback(() => {
-    if (lfoRef.current) {
+    const ctx = audioContextRef.current
+    if (ctx && masterGainRef.current) {
+        // Fade out slightly to avoid clicks
+        masterGainRef.current.gain.cancelScheduledValues(ctx.currentTime)
+        masterGainRef.current.gain.setValueAtTime(masterGainRef.current.gain.value, ctx.currentTime)
+        masterGainRef.current.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.05)
+    }
+
+    // Delay destruction slightly to allow fade out
+    setTimeout(() => {
+        if (lfoRef.current) {
       lfoRef.current.stop()
       lfoRef.current.disconnect()
       lfoRef.current = null
@@ -129,6 +152,7 @@ export const useBinauralBeat = () => {
       mergerRef.current = null
     }
     setIsPlaying(false)
+    }, 50)
   }, [])
 
   const togglePlayPause = useCallback(() => {
@@ -142,17 +166,19 @@ export const useBinauralBeat = () => {
   useEffect(() => {
     if (masterGainRef.current && audioContextRef.current) {
       const ctx = audioContextRef.current
-      masterGainRef.current.gain.linearRampToValueAtTime(volume, ctx.currentTime + 0.1)
+      masterGainRef.current.gain.cancelScheduledValues(ctx.currentTime)
+      masterGainRef.current.gain.setTargetAtTime(volume, ctx.currentTime, 0.05)
     }
   }, [volume])
 
   useEffect(() => {
     if (isPlaying && leftOscillatorRef.current && rightOscillatorRef.current && audioContextRef.current) {
       const ctx = audioContextRef.current
-      // Use exponential ramp for frequency for smoother transitions
-      // We use a small time constant (0.1s) to make it feel responsive but smooth
-      leftOscillatorRef.current.frequency.exponentialRampToValueAtTime(baseFrequency, ctx.currentTime + 0.1)
-      rightOscillatorRef.current.frequency.exponentialRampToValueAtTime(baseFrequency + beatFrequency, ctx.currentTime + 0.1)
+      // cancel scheduled values first then use setTargetAtTime which does not pop
+      leftOscillatorRef.current.frequency.cancelScheduledValues(ctx.currentTime)
+      rightOscillatorRef.current.frequency.cancelScheduledValues(ctx.currentTime)
+      leftOscillatorRef.current.frequency.setTargetAtTime(baseFrequency, ctx.currentTime, 0.05)
+      rightOscillatorRef.current.frequency.setTargetAtTime(baseFrequency + beatFrequency, ctx.currentTime, 0.05)
     }
   }, [baseFrequency, beatFrequency, isPlaying])
 
@@ -161,22 +187,27 @@ export const useBinauralBeat = () => {
       const ctx = audioContextRef.current
       const leftVol = balance <= 0 ? 1 : 1 - balance
       const rightVol = balance >= 0 ? 1 : 1 + balance
-      leftGainRef.current.gain.linearRampToValueAtTime(leftVol, ctx.currentTime + 0.1)
-      rightGainRef.current.gain.linearRampToValueAtTime(rightVol, ctx.currentTime + 0.1)
+      
+      leftGainRef.current.gain.cancelScheduledValues(ctx.currentTime)
+      rightGainRef.current.gain.cancelScheduledValues(ctx.currentTime)
+      leftGainRef.current.gain.setTargetAtTime(leftVol, ctx.currentTime, 0.05)
+      rightGainRef.current.gain.setTargetAtTime(rightVol, ctx.currentTime, 0.05)
     }
   }, [balance, isPlaying])
 
   useEffect(() => {
     if (isPlaying && lfoRef.current && audioContextRef.current) {
       const ctx = audioContextRef.current
-      lfoRef.current.frequency.exponentialRampToValueAtTime(pulseRate, ctx.currentTime + 0.1)
+      lfoRef.current.frequency.cancelScheduledValues(ctx.currentTime)
+      lfoRef.current.frequency.setTargetAtTime(pulseRate, ctx.currentTime, 0.05)
     }
   }, [pulseRate, isPlaying])
 
   useEffect(() => {
     if (isPlaying && lfoGainRef.current && audioContextRef.current) {
       const ctx = audioContextRef.current
-      lfoGainRef.current.gain.linearRampToValueAtTime(pulseDepth, ctx.currentTime + 0.1)
+      lfoGainRef.current.gain.cancelScheduledValues(ctx.currentTime)
+      lfoGainRef.current.gain.setTargetAtTime(pulseDepth, ctx.currentTime, 0.05)
     }
   }, [pulseDepth, isPlaying])
 

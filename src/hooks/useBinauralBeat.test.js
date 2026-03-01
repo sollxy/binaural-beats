@@ -4,7 +4,7 @@ import { useBinauralBeat } from './useBinauralBeat'
 
 // Mock Web Audio API
 const mockOscillator = {
-  frequency: { value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+  frequency: { value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(), cancelScheduledValues: vi.fn(), setTargetAtTime: vi.fn() },
   start: vi.fn(),
   stop: vi.fn(),
   connect: vi.fn(),
@@ -13,30 +13,40 @@ const mockOscillator = {
 }
 
 const mockGain = {
-  gain: { value: 0, setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() },
+  gain: { value: 0, setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), cancelScheduledValues: vi.fn(), setTargetAtTime: vi.fn() },
+  connect: vi.fn(),
+  disconnect: vi.fn()
+}
+
+const mockCompressor = {
+  threshold: { value: 0, setValueAtTime: vi.fn(), cancelScheduledValues: vi.fn(), setTargetAtTime: vi.fn() },
+  knee: { value: 0, setValueAtTime: vi.fn(), cancelScheduledValues: vi.fn(), setTargetAtTime: vi.fn() },
+  ratio: { value: 0, setValueAtTime: vi.fn(), cancelScheduledValues: vi.fn(), setTargetAtTime: vi.fn() },
+  attack: { value: 0, setValueAtTime: vi.fn(), cancelScheduledValues: vi.fn(), setTargetAtTime: vi.fn() },
+  release: { value: 0, setValueAtTime: vi.fn(), cancelScheduledValues: vi.fn(), setTargetAtTime: vi.fn() },
   connect: vi.fn(),
   disconnect: vi.fn()
 }
 
 class MockAudioContext {
   constructor() {
-    this.createOscillator = vi.fn(() => ({ 
-      ...mockOscillator, 
+    this.createOscillator = vi.fn(() => ({
+      ...mockOscillator,
       frequency: { ...mockOscillator.frequency },
       start: vi.fn(),
       stop: vi.fn(),
       connect: vi.fn(),
       disconnect: vi.fn()
     }))
-    this.createGain = vi.fn(() => ({ 
-      ...mockGain, 
+    this.createGain = vi.fn(() => ({
+      ...mockGain,
       gain: { ...mockGain.gain },
       connect: vi.fn(),
       disconnect: vi.fn()
     }))
-    this.createChannelMerger = vi.fn(() => ({ 
-      connect: vi.fn(), 
-      disconnect: vi.fn() 
+    this.createChannelMerger = vi.fn(() => ({
+      connect: vi.fn(),
+      disconnect: vi.fn()
     }))
     this.destination = {}
     this.currentTime = 0
@@ -46,25 +56,33 @@ class MockAudioContext {
   }
 }
 
-const mockAudioContext = vi.fn().mockImplementation(function() {
+const mockAudioContext = vi.fn().mockImplementation(function () {
   return {
-    createOscillator: vi.fn(() => ({ 
-      ...mockOscillator, 
+    createOscillator: vi.fn(() => ({
+      ...mockOscillator,
       frequency: { ...mockOscillator.frequency },
       start: vi.fn(),
       stop: vi.fn(),
       connect: vi.fn(),
       disconnect: vi.fn()
     })),
-    createGain: vi.fn(() => ({ 
-      ...mockGain, 
+    createGain: vi.fn(() => ({
+      ...mockGain,
       gain: { ...mockGain.gain },
       connect: vi.fn(),
       disconnect: vi.fn()
     })),
-    createChannelMerger: vi.fn(() => ({ 
-      connect: vi.fn(), 
-      disconnect: vi.fn() 
+    createChannelMerger: vi.fn(() => ({
+      connect: vi.fn(),
+      disconnect: vi.fn()
+    })),
+    createDynamicsCompressor: vi.fn(() => ({
+      ...mockCompressor,
+      threshold: { ...mockCompressor.threshold },
+      knee: { ...mockCompressor.knee },
+      ratio: { ...mockCompressor.ratio },
+      attack: { ...mockCompressor.attack },
+      release: { ...mockCompressor.release },
     })),
     destination: {},
     currentTime: 0,
@@ -92,18 +110,18 @@ describe('useBinauralBeat', () => {
 
   it('toggles play/pause', async () => {
     const { result } = renderHook(() => useBinauralBeat())
-    
+
     await act(async () => {
       result.current.togglePlayPause()
     })
-    
+
     expect(result.current.isPlaying).toBe(true)
     expect(window.AudioContext).toHaveBeenCalled()
   })
 
   it('updates volume smoothly', () => {
     const { result } = renderHook(() => useBinauralBeat())
-    
+
     // First start to initialize nodes
     act(() => {
       result.current.togglePlayPause()
@@ -118,7 +136,7 @@ describe('useBinauralBeat', () => {
 
   it('updates frequencies smoothly', () => {
     const { result } = renderHook(() => useBinauralBeat())
-    
+
     act(() => {
       result.current.togglePlayPause()
     })
